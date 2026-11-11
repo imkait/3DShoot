@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/loaders/GLTFLoader.js';
+import { clone as cloneSkeleton } from 'https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/utils/SkeletonUtils.js';
 
 const $ = (id) => document.getElementById(id);
 const arena = $('arena');
@@ -70,15 +72,66 @@ stripGeo.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
 scene.add(new THREE.Points(stripGeo,new THREE.PointsMaterial({color:0x88dcd8,size:.035,transparent:true,opacity:.45})));
 
 const robots=[];const particles=[];const projectiles=[];const blasts=[];
-let active=false, last=performance.now(), elapsed=0, spawnClock=0, crateClock=0, activeCrate=null, grenades=0, score=0, hits=0, health=3, wave=1, best=Number(localStorage.getItem('neon-range-best')||0), soundOn=true, audioCtx;
-let aim={x:.5,y:.5}, aimTarget={x:.5,y:.5}, cameraActive=false, handSeen=false, triggerHeld=false, openPalmHeld=false, openPalmFrames=0, lastShot=0, lastGrenade=0, lastDetect=0, landmarker=null, detecting=false, pointerInside=false;
+const RAPID_FIRE_DURATION=12;
+let active=false, last=performance.now(), elapsed=0, spawnClock=0, crateClock=0, crateSpawnCount=0, activeCrate=null, grenades=0, rapidFireTime=0, shownRapidSeconds=-1, score=0, hits=0, health=3, wave=1, best=Number(localStorage.getItem('neon-range-best')||0), soundOn=true, audioCtx;
+let aim={x:.5,y:.5}, aimTarget={x:.5,y:.5}, cameraActive=false, handSeen=false, triggerHeld=false, pointerFiring=false, spaceFiring=false, openPalmHeld=false, openPalmFrames=0, lastShot=0, lastGrenade=0, lastDetect=0, landmarker=null, detecting=false, pointerInside=false;
 const raycaster=new THREE.Raycaster();
+// Enemy hit area extends this many world units beyond the visible model.
+const ENEMY_HITBOX_PADDING=0.1;
+const shootSounds=Array.from({length:14},()=>{
+  const sound=new Audio('./assets/shoot.mp3');
+  sound.preload='auto';sound.volume=0.6;
+  return sound;
+});
+let nextShootSound=0;
+function playShootSound(){
+  if(!soundOn)return;
+  const sound=shootSounds[nextShootSound];
+  nextShootSound=(nextShootSound+1)%shootSounds.length;
+  sound.currentTime=0;
+  void sound.play().catch(()=>{});
+}
+const bombSounds=Array.from({length:4},()=>{
+  const sound=new Audio('./assets/bomb.mp3');
+  sound.preload='auto';sound.volume=0.7;
+  return sound;
+});
+let nextBombSound=0;
+function playBombSound(){
+  if(!soundOn)return;
+  const sound=bombSounds[nextBombSound];
+  nextBombSound=(nextBombSound+1)%bombSounds.length;
+  sound.currentTime=0;
+  void sound.play().catch(()=>{});
+}
 const robotShell=mat(0x8a9da3,.75,.28), robotDark=mat(0x263d46,.7,.35), robotEye=mat(0xff6458,.3,.35,0xff3f3f,2.2);
 const crateShell=mat(0x385d58,.65,.38), crateDark=mat(0x17383b,.65,.4), crateGlow=mat(0xffbd74,.35,.3,0xff9c4f,1.8);
+const rapidShell=mat(0x24525d,.55,.36), rapidGlow=mat(0x6cf6eb,.25,.28,0x36e9df,1.8);
+let zombieModel=null, zombieClips=null, zombieScale=1, zombieFloor=0;
+const zombieLoader=new GLTFLoader();
+const zombieReady=zombieLoader.loadAsync('./assets/zombie.glb?v=2').then(model=>{
+  const bounds=new THREE.Box3().setFromObject(model.scene);
+  zombieScale=3/bounds.getSize(new THREE.Vector3()).y;
+  zombieFloor=-bounds.min.y*zombieScale;
+  zombieModel=model.scene;
+  zombieClips=Object.fromEntries(model.animations.map(clip=>[clip.name,clip]));
+});
 
 function robotPart(parent,geometry,material,x,y,z,hit=true){const m=new THREE.Mesh(geometry,material);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;m.userData.hit=hit;parent.add(m);return m}
+function enemySpeed(){return 3.2+Math.random()*.8+Math.min(1.5,Math.max(0,wave-4)*.15)}
 function makeRobot(){
   const root=new THREE.Group();root.position.set((Math.random()-.5)*10,0,-54);scene.add(root);
+  if(zombieModel){
+    const visual=cloneSkeleton(zombieModel);
+    visual.scale.setScalar(zombieScale);visual.position.y=zombieFloor;
+    root.add(visual);
+    visual.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true}});
+    const mixer=new THREE.AnimationMixer(visual);
+    const walk=zombieClips?.walk&&mixer.clipAction(zombieClips.walk);
+    if(walk)walk.play();
+    const robot={root,mixer,walk,attack:zombieClips?.attack&&mixer.clipAction(zombieClips.attack),speed:enemySpeed(),age:0,alive:true,attacking:false};
+    root.traverse(o=>{if(o.isMesh)o.userData.robot=robot});robots.push(robot);return;
+  }
   const body=new THREE.Group();root.add(body);
   robotPart(body,new THREE.BoxGeometry(1.35,1.55,.72),robotShell,0,1.65,0);
   robotPart(body,new THREE.BoxGeometry(1.08,.45,.82),robotDark,0,1.95,.04);
@@ -93,20 +146,31 @@ function makeRobot(){
     robotPart(body,new THREE.BoxGeometry(.57,.2,.8),robotShell,side*.38,.1,.15);
   }
   const glow=new THREE.PointLight(0xff5848,1.8,3);glow.position.set(0,2.5,.45);root.add(glow);
-  const robot={root,body,arms,speed:3.2+Math.random()*.8+(wave-1)*.55,age:0,alive:true};
+  const robot={root,body,arms,speed:enemySpeed(),age:0,alive:true};
   root.traverse(o=>{if(o.isMesh)o.userData.robot=robot});robots.push(robot);
 }
 function spawnCrate(){
-  if(activeCrate||grenades>=3)return;
+  if(activeCrate)return;
+  const kinds=[];
+  if(grenades<3)kinds.push('grenade');
+  if(rapidFireTime<=0)kinds.push('rapid');
+  if(!kinds.length)return;
+  const kind=kinds[crateSpawnCount++%kinds.length];
+  const shell=kind==='rapid'?rapidShell:crateShell;
+  const glow=kind==='rapid'?rapidGlow:crateGlow;
   const root=new THREE.Group();root.position.set((Math.random()-.5)*8,.78,-36);scene.add(root);
-  robotPart(root,new THREE.BoxGeometry(1.45,1.45,1.45),crateShell,0,0,0);
+  robotPart(root,new THREE.BoxGeometry(1.45,1.45,1.45),shell,0,0,0);
   robotPart(root,new THREE.BoxGeometry(1.65,.17,1.65),crateDark,0,.57,0);
   robotPart(root,new THREE.BoxGeometry(.95,.95,.08),crateDark,0,0,.75);
-  robotPart(root,new THREE.BoxGeometry(.18,.72,.1),crateGlow,0,0,.81);
-  robotPart(root,new THREE.BoxGeometry(.72,.18,.1),crateGlow,0,0,.82);
-  for(const side of [-1,1])robotPart(root,new THREE.BoxGeometry(.1,1.3,.12),crateGlow,side*.63,0,.75);
-  const light=new THREE.PointLight(0xffa766,5,5);light.position.set(0,.4,.9);root.add(light);
-  activeCrate={root,speed:2.4,age:0};
+  if(kind==='rapid'){
+    for(const side of [-1,1])robotPart(root,new THREE.BoxGeometry(.15,.8,.1),glow,side*.2,0,.81);
+  }else{
+    robotPart(root,new THREE.BoxGeometry(.18,.72,.1),glow,0,0,.81);
+    robotPart(root,new THREE.BoxGeometry(.72,.18,.1),glow,0,0,.82);
+  }
+  for(const side of [-1,1])robotPart(root,new THREE.BoxGeometry(.1,1.3,.12),glow,side*.63,0,.75);
+  const light=new THREE.PointLight(kind==='rapid'?0x6cf6eb:0xffa766,5,5);light.position.set(0,.4,.9);root.add(light);
+  activeCrate={root,kind,speed:2.4,age:0};
   root.traverse(o=>{if(o.isMesh)o.userData.crate=activeCrate});
 }
 function removeCrate(){if(!activeCrate)return;scene.remove(activeCrate.root);activeCrate=null}
@@ -118,15 +182,31 @@ function beep(freq=400,duration=.08,type='square',volume=.08){if(!soundOn)return
 function flash(id){const el=$(id);el.classList.remove('show');void el.offsetWidth;el.classList.add('show')}
 function targetMeshes(root){const meshes=[];root?.traverse(o=>{if(o.isMesh)meshes.push(o)});return meshes}
 function shoot(){
-  if(!active||performance.now()-lastShot<220)return;
-  lastShot=performance.now();beep(660,.095,'sawtooth',.055);flash('muzzleFlash');const cross=$('crosshair');cross.classList.remove('firing');void cross.offsetWidth;cross.classList.add('firing');
+  const now=performance.now();
+  if(!active||now-lastShot<(rapidFireTime>0?85:220))return;
+  lastShot=now;playShootSound();flash('muzzleFlash');const cross=$('crosshair');cross.classList.remove('firing');void cross.offsetWidth;cross.classList.add('firing');
   raycaster.setFromCamera(new THREE.Vector2(aim.x*2-1,1-aim.y*2),camera);
-  const targets=[...robots.flatMap(r=>targetMeshes(r.root)),...targetMeshes(activeCrate?.root)];
   scene.updateMatrixWorld(true);
-  const hit=raycaster.intersectObjects(targets,false)[0];
+  let hit=raycaster.intersectObjects(targetMeshes(activeCrate?.root),false)[0];
+  for(const robot of robots){
+    const bounds=new THREE.Box3().setFromObject(robot.root).expandByScalar(ENEMY_HITBOX_PADDING);
+    const point=raycaster.ray.intersectBox(bounds,new THREE.Vector3());
+    if(!point)continue;
+    const distance=point.distanceTo(raycaster.ray.origin);
+    if(!hit||distance<hit.distance)hit={point,distance,object:{userData:{robot}}};
+  }
   if(hit){
     const crate=hit.object.userData.crate;
-    if(crate&&crate===activeCrate){if(grenades<3){sparkBurst(hit.point);removeCrate();grenades++;crateClock=0;showNotice('取得手榴彈 +1');beep(780,.18,'triangle',.1);updateHUD()}else showNotice('手榴彈已滿');return}
+    if(crate&&crate===activeCrate){
+      sparkBurst(hit.point);removeCrate();crateClock=0;
+      if(crate.kind==='rapid'){
+        rapidFireTime=RAPID_FIRE_DURATION;shownRapidSeconds=-1;updateRapidFireHUD();
+        showNotice(`連射啟動 ${RAPID_FIRE_DURATION} 秒`);beep(880,.22,'triangle',.1);
+      }else{
+        grenades++;showNotice('取得手榴彈 +1');beep(780,.18,'triangle',.1);updateHUD();
+      }
+      return;
+    }
     const robot=hit.object.userData.robot;
     if(robot?.alive){const p=hit.point.clone();sparkBurst(p);removeRobot(robot);score+=100;hits++;flash('hitMarker');beep(940,.11,'triangle',.11);updateHUD()}
   }
@@ -147,7 +227,7 @@ function explodeAt(position){
   sphere.position.copy(position);scene.add(sphere);
   const ring=new THREE.Mesh(new THREE.RingGeometry(.92,1,40),new THREE.MeshBasicMaterial({color:0xffe1a8,transparent:true,opacity:.8,side:THREE.DoubleSide,depthWrite:false}));
   ring.rotation.x=-Math.PI/2;ring.position.copy(position);ring.position.y=.08;scene.add(ring);
-  blasts.push({sphere,ring,life:.48});sparkBurst(new THREE.Vector3(position.x,1.1,position.z));beep(150,.3,'sawtooth',.15);
+  blasts.push({sphere,ring,life:.48});sparkBurst(new THREE.Vector3(position.x,1.1,position.z));playBombSound();
   let destroyed=0;
   for(const robot of active?robots.slice():[]){
     if(Math.hypot(robot.root.position.x-position.x,robot.root.position.z-position.z)<=6){sparkBurst(new THREE.Vector3(robot.root.position.x,1.5,robot.root.position.z));removeRobot(robot);destroyed++}
@@ -159,22 +239,40 @@ function updateHUD(){
   $('grenadeCount').textContent=`${grenades} / 3`;$('grenadeButton').disabled=!active||grenades===0;
   if(score>best){best=score;localStorage.setItem('neon-range-best',String(best))}$('best').textContent=String(best).padStart(5,'0');
 }
-function endGame(){active=false;updateHUD();$('arenaStatus').textContent='任務結束';$('overlay').classList.remove('hidden');$('overlay').querySelector('.eyebrow').textContent='SYSTEM // GAME OVER';$('overlay h1').innerHTML='防線失守。<br><em>再試一次？</em>';$('overlay p').innerHTML=`本次得分 ${score}，擊落 ${hits} 個機器人。<br>調整瞄準節奏，再次守住防線。`;$('startButton').firstChild.textContent='重新開始訓練 ';beep(180,.4,'sawtooth',.12)}
-function startGame(){
+function updateRapidFireHUD(){
+  const status=$('rapidFireStatus');
+  status.textContent=rapidFireTime>0?`連射啟動 · ${Math.ceil(rapidFireTime)} 秒`:'連射待命';
+  status.classList.toggle('active',rapidFireTime>0);
+  shownRapidSeconds=Math.ceil(rapidFireTime);
+}
+function endGame(){active=false;rapidFireTime=0;pointerFiring=false;spaceFiring=false;updateHUD();updateRapidFireHUD();$('arenaStatus').textContent='任務結束';$('overlay').classList.remove('hidden');$('overlay').querySelector('.eyebrow').textContent='SYSTEM // GAME OVER';$('overlay h1').innerHTML='防線失守。<br><em>再試一次？</em>';$('overlay p').innerHTML=`本次得分 ${score}，擊倒 ${hits} 隻殭屍。<br>調整瞄準節奏，再次守住防線。`;$('startButton').firstChild.textContent='重新開始訓練 ';beep(180,.4,'sawtooth',.12)}
+async function startGame(){
+  const button=$('startButton');
+  button.disabled=true;button.firstChild.textContent='載入殭屍模型… ';
+  try{await zombieReady}catch(error){
+    console.error('Zombie model could not load:',error);
+    button.firstChild.textContent='重試載入模型 ';button.disabled=false;
+    alert('殭屍模型載入失敗，請重新整理頁面後再試。');return;
+  }
+  button.disabled=false;button.firstChild.textContent='重新開始訓練 ';
   robots.slice().forEach(removeRobot);removeCrate();
   for(const p of particles)scene.remove(p.m);particles.length=0;
   for(const p of projectiles)scene.remove(p.mesh);projectiles.length=0;
   for(const b of blasts){scene.remove(b.sphere,b.ring);b.sphere.material.dispose();b.ring.material.dispose()}blasts.length=0;
-  score=0;hits=0;health=3;wave=1;grenades=0;elapsed=0;spawnClock=0;crateClock=0;openPalmHeld=false;openPalmFrames=0;active=true;updateHUD();
+  score=0;hits=0;health=3;wave=1;grenades=0;rapidFireTime=0;crateSpawnCount=0;elapsed=0;spawnClock=0;crateClock=0;lastShot=0;triggerHeld=false;pointerFiring=false;spaceFiring=false;openPalmHeld=false;openPalmFrames=0;active=true;updateHUD();updateRapidFireHUD();
   $('overlay').classList.add('hidden');$('arenaStatus').textContent='敵人逼近中';makeRobot();makeRobot();spawnCrate();beep(500,.18,'triangle',.08)
 }
 $('startButton').addEventListener('click',startGame);
-$('muteButton').addEventListener('click',()=>{soundOn=!soundOn;$('muteButton span').textContent=soundOn?'音效開':'音效關'});
+$('muteButton').addEventListener('click',()=>{soundOn=!soundOn;if(!soundOn)[...shootSounds,...bombSounds].forEach(sound=>sound.pause());$('muteButton span').textContent=soundOn?'音效開':'音效關'});
 renderer.domElement.addEventListener('pointermove',e=>{pointerInside=true;if(cameraActive&&handSeen)return;const r=arena.getBoundingClientRect();aimTarget.x=THREE.MathUtils.clamp((e.clientX-r.left)/r.width,.03,.97);aimTarget.y=THREE.MathUtils.clamp((e.clientY-r.top)/r.height,.03,.97)});
 renderer.domElement.addEventListener('pointerleave',()=>{pointerInside=false});
-renderer.domElement.addEventListener('pointerdown',()=>shoot());
+renderer.domElement.addEventListener('pointerdown',()=>{pointerFiring=true;shoot()});
+window.addEventListener('pointerup',()=>{pointerFiring=false});
+window.addEventListener('pointercancel',()=>{pointerFiring=false});
 $('grenadeButton').addEventListener('click',throwGrenade);
-window.addEventListener('keydown',e=>{if(e.code==='Space'&&active){e.preventDefault();shoot()}if(e.code==='KeyG'&&active&&!e.repeat){e.preventDefault();throwGrenade()}});
+window.addEventListener('keydown',e=>{if(e.code==='Space'&&active){e.preventDefault();spaceFiring=true;shoot()}if(e.code==='KeyG'&&active&&!e.repeat){e.preventDefault();throwGrenade()}});
+window.addEventListener('keyup',e=>{if(e.code==='Space')spaceFiring=false});
+window.addEventListener('blur',()=>{pointerFiring=false;spaceFiring=false;triggerHeld=false});
 
 const video=$('video'),handCanvas=$('handCanvas'),ctx=handCanvas.getContext('2d');
 const connections=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
@@ -195,8 +293,8 @@ function processHand(points){
   if(!openPalm)openPalmHeld=false;
   const pressed=!openPalm&&indexExtended&&triggerDistance<.50;
   if(pressed&&!triggerHeld){shoot();triggerHeld=true}
-  else if(triggerDistance>.70||!indexExtended)triggerHeld=false;
-  $('triggerStatus').textContent=openPalm?(grenades?'張掌投擲':'張掌 · 無手榴彈'):pressed?'扣下扳機':indexExtended?'瞄準中':'請伸出食指';
+  else if(triggerDistance>.70||!indexExtended||openPalm)triggerHeld=false;
+  $('triggerStatus').textContent=openPalm?(grenades?'張掌投擲':'張掌 · 無手榴彈'):pressed?(rapidFireTime>0?'連射中':'扣下扳機'):indexExtended?'瞄準中':'請伸出食指';
 }
 async function startCamera(){
   const button=$('cameraButton');button.disabled=true;button.firstChild.textContent='啟動中… ';
@@ -222,13 +320,32 @@ function animate(){
   const easing=Math.min(1,dt*11);aim.x=THREE.MathUtils.lerp(aim.x,aimTarget.x,easing);aim.y=THREE.MathUtils.lerp(aim.y,aimTarget.y,easing);
   $('crosshair').style.left=`${aim.x*100}%`;$('crosshair').style.top=`${aim.y*100}%`;$('hitMarker').style.left=`${aim.x*100}%`;$('hitMarker').style.top=`${aim.y*100}%`;
   if(active){
-    elapsed+=dt;spawnClock+=dt;crateClock+=dt;const nextWave=1+Math.floor(elapsed/25);if(nextWave!==wave){wave=nextWave;updateHUD()}const interval=Math.max(.72,2.2-wave*.13);
-    if(spawnClock>interval){spawnClock=0;makeRobot()}
-    if(crateClock>=18&&!activeCrate&&grenades<3){crateClock=0;spawnCrate()}
+    elapsed+=dt;spawnClock+=dt;crateClock+=dt;
+    rapidFireTime=Math.max(0,rapidFireTime-dt);
+    if(Math.ceil(rapidFireTime)!==shownRapidSeconds)updateRapidFireHUD();
+    if(rapidFireTime>0&&(triggerHeld||pointerFiring||spaceFiring))shoot();
+    const nextWave=1+Math.floor(score/1000);
+    if(nextWave!==wave){wave=nextWave;updateHUD()}
+    const interval=Math.max(1.3,2.1-(wave-1)*.12);
+    if(spawnClock>=interval){
+      spawnClock=0;
+      const groupSize=wave>=3?2:1;
+      const maxEnemies=Math.min(10,4+wave*2);
+      for(let i=0;i<groupSize&&robots.length<maxEnemies;i++)makeRobot();
+    }
+    if(crateClock>=18&&!activeCrate){crateClock=0;spawnCrate()}
     if(activeCrate){activeCrate.age+=dt;activeCrate.root.position.z+=activeCrate.speed*dt;activeCrate.root.rotation.y=Math.sin(activeCrate.age*2)*.12;if(activeCrate.root.position.z>5.2){removeCrate();crateClock=0}}
     for(const robot of robots.slice()){
-      robot.age+=dt;robot.root.position.z+=robot.speed*dt;robot.body.position.y=Math.sin(robot.age*8)*.06;robot.arms[0].rotation.x=Math.sin(robot.age*8)*.22;robot.arms[1].rotation.x=-Math.sin(robot.age*8)*.22;
-      if(robot.root.position.z>5.2){removeRobot(robot);health--;updateHUD();beep(220,.2,'sawtooth',.1);if(health<=0){endGame();break}}
+      robot.age+=dt;robot.mixer?.update(dt);
+      if(robot.attacking){
+        robot.attackAge+=dt;
+        if(robot.attackAge>=1){removeRobot(robot);health--;updateHUD();beep(220,.2,'sawtooth',.1);if(health<=0){endGame();break}}
+        continue;
+      }
+      robot.root.position.z+=robot.speed*dt;
+      if(robot.body){robot.body.position.y=Math.sin(robot.age*8)*.06;robot.arms[0].rotation.x=Math.sin(robot.age*8)*.22;robot.arms[1].rotation.x=-Math.sin(robot.age*8)*.22}
+      if(robot.attack&&robot.root.position.z>3.2){robot.attacking=true;robot.attackAge=0;robot.walk?.fadeOut(.15);robot.attack.reset().fadeIn(.15).play()}
+      else if(robot.root.position.z>5.2){removeRobot(robot);health--;updateHUD();beep(220,.2,'sawtooth',.1);if(health<=0){endGame();break}}
     }
   }
   for(const p of projectiles.slice()){
@@ -248,4 +365,4 @@ function animate(){
   last=now;
 }
 new ResizeObserver(()=>{renderer.setSize(arena.clientWidth,arena.clientHeight)}).observe(arena);
-updateHUD();animate();
+updateHUD();updateRapidFireHUD();animate();
