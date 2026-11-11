@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NEON RANGE｜手勢光槍靶場</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark">N<span>R</span></span><span class="brand-text">NEON RANGE<small>GESTURE SHOOTING LAB</small></span></div>
+      <div class="topbar-right"><span class="system-dot"></span> 系統待命 <span class="topbar-sep"></span> TRAINING SIMULATION <strong>01 / 01</strong></div>
+    </header>
+
+    <main class="layout">
+      <section class="arena-panel" aria-label="3D 遊戲畫面">
+        <div id="arena"></div>
+        <div class="arena-vignette"></div>
+        <div class="arena-top"><span><i class="live-dot"></i> LIVE ARENA</span><span>SECTOR 07 · DEFENSE LINE</span></div>
+        <div class="wave-label">WAVE <strong id="waveLabel">01</strong><small>INCOMING HOSTILES</small></div>
+        <div id="crosshair" class="crosshair"><span></span><span></span><i></i></div>
+        <div id="hitMarker" class="hit-marker">✕</div>
+        <div id="muzzleFlash" class="muzzle-flash"></div>
+        <div id="pickupNotice" class="pickup-notice" role="status" aria-live="polite"></div>
+        <div class="inventory-bar"><div class="inventory-heading">道具箱 <span>ITEM BOX</span></div><button id="grenadeButton" class="grenade-slot" type="button" disabled aria-label="投擲手榴彈"><span class="grenade-icon" aria-hidden="true"><i></i></span><span class="grenade-name">手榴彈<small>張開手掌 / G 鍵投擲</small></span><strong id="grenadeCount">0 / 3</strong></button></div>
+        <div class="arena-bottom"><span>◈ &nbsp; 固定視角防衛訓練</span><span id="arenaStatus">等待開始</span></div>
+        <div id="overlay" class="overlay">
+          <div class="overlay-card">
+            <div class="eyebrow">SYSTEM // READY</div>
+            <h1>瞄準。<br><em>扣下扳機。</em></h1>
+            <p>食指瞄準，拇指扣扳機。射擊補給箱取得手榴彈，<br>張開手掌即可投擲。也可以用滑鼠與 G 鍵試玩。</p>
+            <button id="startButton" class="primary-button">開始防衛訓練 <span>↗</span></button>
+            <div class="overlay-foot">敵人抵達防線會損失生命 · 手榴彈可同時擊中多個目標</div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="sidebar">
+        <div class="sidebar-heading"><div><small>MISSION CONTROL</small><h2>作戰面板</h2></div><span class="panel-id">NR—07</span></div>
+        <div class="score-card"><span>目前分數 / SCORE</span><strong id="score">00000</strong><div class="score-line"><span>最高分</span><b id="best">00000</b></div></div>
+        <div class="stats-grid"><div class="stat-card"><span>生命值</span><strong id="health">♥ ♥ ♥</strong><small>ARMOR INTEGRITY</small></div><div class="stat-card"><span>擊中數</span><strong id="hits">00</strong><small>TARGETS ELIMINATED</small></div></div>
+        <div class="status-card"><div class="section-label">INPUT STATUS <span id="inputBadge" class="badge">滑鼠模式</span></div><div class="status-row"><span>鏡頭連線</span><b id="cameraStatus">尚未啟動</b></div><div class="status-row"><span>手勢辨識</span><b id="handStatus">等待鏡頭</b></div><div class="status-row"><span>射擊狀態</span><b id="triggerStatus">待命</b></div><button id="cameraButton" class="secondary-button">啟動手勢控制 <span>↗</span></button></div>
+        <div class="guide-card"><div class="section-label">HOW TO PLAY <span>CAMERA FEED</span></div><div class="camera-card"><div class="camera-head"><span><i class="live-dot"></i> LIVE PREVIEW</span><span id="fpsLabel">-- FPS</span></div><div class="video-wrap"><video id="video" autoplay muted playsinline></video><canvas id="handCanvas"></canvas><div id="videoPlaceholder" class="video-placeholder"><div class="camera-icon">▣</div><span>鏡頭預覽區</span><small>啟動手勢控制後顯示</small></div><div class="video-corner tl"></div><div class="video-corner tr"></div><div class="video-corner bl"></div><div class="video-corner br"></div></div></div><div class="guide-step"><b>01</b><span><strong>食指瞄準、拇指射擊</strong><small>移動食指瞄準，拇指壓向食指根部開火</small></span></div><div class="guide-step"><b>02</b><span><strong>射擊補給箱</strong><small>取得手榴彈，最多攜帶 3 顆</small></span></div><div class="guide-step"><b>03</b><span><strong>張開手掌投擲</strong><small>爆炸可同時擊倒附近的機器人</small></span></div></div>
+        <div class="sidebar-footer"><span>NEON RANGE / PROTOTYPE 01</span><button id="muteButton" title="切換音效" aria-label="切換音效">♪ <span>音效開</span></button></div>
+      </aside>
+    </main>
+  </div>
+  <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js"}}</script>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
