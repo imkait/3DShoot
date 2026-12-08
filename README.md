@@ -2,6 +2,9 @@
 
 Three.js + MediaPipe Hand Landmarker 的固定視角 3D 射擊遊戲原型。
 
+## 線上試玩
+https://imkait.github.io/3DShoot/
+
 ## 啟動
 
 在此資料夾執行：
